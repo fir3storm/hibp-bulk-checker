@@ -134,3 +134,7 @@ unethical regardless of technical legality.
 ## License
 
 Apache-2.0 — see [LICENSE](LICENSE).
+
+---
+
+Powered by **Abhirup Guha**.
