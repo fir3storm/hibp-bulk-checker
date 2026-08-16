@@ -87,6 +87,66 @@ def test_format_csv_has_header_and_rows() -> None:
     assert rows[0]["breach_count"] == "10283769"
 
 
+def test_format_text_error_results() -> None:
+    results = [
+        CheckResult(
+            masked_input="p******d",
+            sha1_prefix="5BAA6",
+            sha1_suffix="1E4C9B93F3F0682250B6CF8331B7EE68FD8",
+            breach_count=0,
+            error="HIBP API request failed: connection refused",
+        ),
+        CheckResult(
+            masked_input="h*****2",
+            sha1_prefix="F3BBB",
+            sha1_suffix="D66A63D4BF1747940578EC3D0103530E21D",
+            breach_count=5,
+        ),
+    ]
+
+    text = format_text(results)
+
+    assert "error: HIBP API request failed: connection refused" in text
+    assert "p******d" in text
+    assert "BREACHED" in text
+
+
+def test_format_json_error_results() -> None:
+    results = [
+        CheckResult(
+            masked_input="p******d",
+            sha1_prefix="5BAA6",
+            sha1_suffix="1E4C9B93F3F0682250B6CF8331B7EE68FD8",
+            breach_count=0,
+            error="boom",
+        ),
+    ]
+
+    payload = json.loads(format_json(results))
+
+    assert payload[0]["error"] == "boom"
+    assert payload[0]["masked_input"] == "p******d"
+
+
+def test_format_csv_error_results() -> None:
+    results = [
+        CheckResult(
+            masked_input="p******d",
+            sha1_prefix="5BAA6",
+            sha1_suffix="1E4C9B93F3F0682250B6CF8331B7EE68FD8",
+            breach_count=0,
+            error="timeout",
+        ),
+    ]
+
+    reader = csv.DictReader(io.StringIO(format_csv(results)))
+    rows = list(reader)
+
+    assert "error" in reader.fieldnames
+    assert rows[0]["error"] == "timeout"
+    assert rows[0]["breach_count"] == "0"
+
+
 def test_format_csv_never_includes_plaintext_password() -> None:
     text = format_csv(_make_results())
 

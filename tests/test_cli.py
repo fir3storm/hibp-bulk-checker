@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from hibp_bulk_checker import cli
+from hibp_bulk_checker.api_client import ApiClientError
 
 
 @pytest.fixture
@@ -128,3 +129,40 @@ def test_cli_version_flag_exits_zero(capsys: pytest.CaptureFixture[str]) -> None
     captured = capsys.readouterr()
     assert excinfo.value.code == 0
     assert "hibp-bulk-checker" in captured.out
+
+
+def test_cli_exits_two_when_api_client_raises(monkeypatch: pytest.MonkeyPatch) -> None:
+    class RaisingClient:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            pass
+
+        def get_breach_count(self, prefix: str, suffix: str) -> int:
+            raise ApiClientError("connection refused")
+
+    monkeypatch.setattr(cli, "HIBPApiClient", RaisingClient)
+    monkeypatch.setattr("sys.stdin", io.StringIO("password\n"))
+
+    exit_code = cli.main([])
+
+    assert exit_code == 2
+
+
+def test_cli_exits_two_when_any_result_has_error(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    class ErrorClient:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            pass
+
+        def get_breach_count(self, prefix: str, suffix: str) -> int:
+            raise ApiClientError("boom")
+
+    monkeypatch.setattr(cli, "HIBPApiClient", ErrorClient)
+    monkeypatch.setattr("sys.stdin", io.StringIO("a\nb\n"))
+
+    exit_code = cli.main([])
+
+    captured = capsys.readouterr()
+    assert exit_code == 2
+    assert "error" in captured.out.lower() or "boom" in captured.out

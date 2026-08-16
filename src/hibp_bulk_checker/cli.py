@@ -106,6 +106,10 @@ def main(argv: list[str] | None = None) -> int:
     else:
         print(format_text(results))
 
+    any_error = any(result.error is not None for result in results)
+    if any_error:
+        return 2
+
     any_breached = any(result.breach_count > 0 for result in results)
     return 1 if any_breached else 0
 

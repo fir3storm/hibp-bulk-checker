@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 
 import pytest
 
@@ -145,3 +145,104 @@ def test_get_breach_count_uses_exponential_backoff_when_retry_after_missing(
 
     assert breach_count == 1
     assert sleeps == [2.0, 4.0]
+
+
+def test_get_breach_count_retries_503_with_exponential_backoff(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sleeps: list[float] = []
+    responses = iter(
+        [
+            HTTPError(
+                url="https://api.pwnedpasswords.com/range/ABCDE",
+                code=503,
+                msg="Service Unavailable",
+                hdrs={},
+                fp=None,
+            ),
+            FakeResponse(SAMPLE_RESPONSE),
+        ]
+    )
+
+    def fake_urlopen(request: object, timeout: float) -> FakeResponse:
+        response = next(responses)
+        if isinstance(response, Exception):
+            raise response
+        return response
+
+    monkeypatch.setattr(api_client.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(api_client.time, "sleep", sleeps.append)
+
+    client = api_client.HIBPApiClient()
+
+    breach_count = client.get_breach_count("ABCDE", "0018A45C4D1DEF81644B54AB7F969B88D65")
+
+    assert breach_count == 1
+    assert sleeps == [2.0]
+
+
+def test_get_breach_count_retries_urlerror_with_exponential_backoff(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sleeps: list[float] = []
+    responses = iter(
+        [
+            URLError(reason="connection refused"),
+            FakeResponse(SAMPLE_RESPONSE),
+        ]
+    )
+
+    def fake_urlopen(request: object, timeout: float) -> FakeResponse:
+        response = next(responses)
+        if isinstance(response, Exception):
+            raise response
+        return response
+
+    monkeypatch.setattr(api_client.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(api_client.time, "sleep", sleeps.append)
+
+    client = api_client.HIBPApiClient()
+
+    breach_count = client.get_breach_count("ABCDE", "0018A45C4D1DEF81644B54AB7F969B88D65")
+
+    assert breach_count == 1
+    assert sleeps == [2.0]
+
+
+def test_get_breach_count_raises_after_exhausting_urlerror_retries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        api_client.urllib.request,
+        "urlopen",
+        lambda request, timeout: (_ for _ in ()).throw(URLError(reason="connection refused")),
+    )
+    monkeypatch.setattr(api_client.time, "sleep", lambda _: None)
+
+    client = api_client.HIBPApiClient()
+
+    with pytest.raises(api_client.ApiClientError, match="HIBP API request failed"):
+        client.get_breach_count("ABCDE", "0018A45C4D1DEF81644B54AB7F969B88D65")
+
+
+def test_get_breach_count_raises_on_non_retryable_http_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        api_client.urllib.request,
+        "urlopen",
+        lambda request, timeout: (_ for _ in ()).throw(
+            HTTPError(
+                url="https://api.pwnedpasswords.com/range/ABCDE",
+                code=404,
+                msg="Not Found",
+                hdrs={},
+                fp=None,
+            )
+        ),
+    )
+
+    client = api_client.HIBPApiClient()
+
+    with pytest.raises(api_client.ApiClientError, match="HIBP API request failed with status 404"):
+        client.get_breach_count("ABCDE", "0018A45C4D1DEF81644B54AB7F969B88D65")

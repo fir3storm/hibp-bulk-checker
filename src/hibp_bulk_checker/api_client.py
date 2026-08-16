@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 import urllib.request
 from dataclasses import dataclass
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 
 from hibp_bulk_checker.rate_limiter import TokenBucketRateLimiter
 
@@ -38,12 +38,15 @@ class HIBPApiClient:
                 with urllib.request.urlopen(request, timeout=self.timeout) as response:
                     return self._extract_breach_count(response.read(), suffix)
             except HTTPError as error:
-                if error.code != 429 or retry_index >= MAX_RETRIES:
-                    raise ApiClientError(
-                        f"HIBP API request failed with status {error.code}"
-                    ) from error
-
-                time.sleep(self._retry_delay(error, retry_index))
+                if error.code == 429 or error.code >= 500 and retry_index < MAX_RETRIES:
+                    time.sleep(self._retry_delay(error, retry_index))
+                    continue
+                raise ApiClientError(f"HIBP API request failed with status {error.code}") from error
+            except URLError as error:
+                if retry_index < MAX_RETRIES:
+                    time.sleep(self._retry_delay(None, retry_index))
+                    continue
+                raise ApiClientError(f"HIBP API request failed: {error.reason}") from error
 
         raise ApiClientError("HIBP API request exhausted retries")
 
@@ -51,14 +54,15 @@ class HIBPApiClient:
         if self.rate_limiter is not None:
             self.rate_limiter.acquire()
 
-    def _retry_delay(self, error: HTTPError, retry_index: int) -> float:
-        headers = error.headers or {}
-        retry_after = headers.get("Retry-After")
-        if retry_after is not None:
-            try:
-                return float(retry_after)
-            except ValueError:
-                pass
+    def _retry_delay(self, error: HTTPError | None, retry_index: int) -> float:
+        if error is not None:
+            headers = error.headers or {}
+            retry_after = headers.get("Retry-After")
+            if retry_after is not None:
+                try:
+                    return float(retry_after)
+                except ValueError:
+                    pass
 
         return min(float(2 ** (retry_index + 1)), float(MAX_BACKOFF_SECONDS))
 

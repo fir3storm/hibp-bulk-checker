@@ -5,6 +5,7 @@ from concurrent.futures import Future
 import pytest
 
 from hibp_bulk_checker import checker
+from hibp_bulk_checker.api_client import ApiClientError
 
 
 class FakeApiClient:
@@ -88,3 +89,53 @@ def test_bulk_checker_uses_configured_thread_pool_size(
     bulk_checker.check_inputs(["password"])
 
     assert captured["max_workers"] == 3
+
+
+def test_bulk_checker_continues_when_one_item_raises() -> None:
+    class FailingApiClient:
+        def get_breach_count(self, prefix: str, suffix: str) -> int:
+            raise ApiClientError("transient failure")
+
+    bulk_checker = checker.BulkChecker(api_client=FailingApiClient(), concurrency=1)
+
+    results = bulk_checker.check_inputs(["a", "b", "c"])
+
+    assert len(results) == 3
+    assert all(result.error == "transient failure" for result in results)
+    assert all(result.breach_count == 0 for result in results)
+    assert all(result.masked_input == "*" for result in results)
+
+
+def test_bulk_checker_mixed_success_and_failure() -> None:
+    class MixedApiClient:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def get_breach_count(self, prefix: str, suffix: str) -> int:
+            self.calls += 1
+            if self.calls == 2:
+                raise ApiClientError("boom")
+            return 0
+
+    bulk_checker = checker.BulkChecker(api_client=MixedApiClient(), concurrency=1)
+
+    results = bulk_checker.check_inputs(["x", "y", "z"])
+
+    assert results[0].error is None
+    assert results[0].breach_count == 0
+    assert results[1].error == "boom"
+    assert results[1].breach_count == 0
+    assert results[2].error is None
+    assert results[2].breach_count == 0
+
+
+def test_bulk_checker_reports_invalid_hash_only_input() -> None:
+    api = FakeApiClient({})
+    bulk_checker = checker.BulkChecker(api_client=api, concurrency=1)
+
+    results = bulk_checker.check_inputs(["not-a-valid-hash!"], hash_only=True)
+
+    assert len(results) == 1
+    assert results[0].error is not None
+    assert "40-character" in results[0].error
+    assert results[0].breach_count == 0
